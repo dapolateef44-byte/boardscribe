@@ -1,0 +1,65 @@
+@media print {
+  @page {
+    margin: 15mm 20mm;
+    size: auto;
+  }
+
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  /* Hide UI elements */
+  .print\\:hidden,
+  button,
+  .sticky,
+  aside,
+  header {
+    display: none !important;
+  }
+
+  /* Prevent board and caption from splitting across pages */
+  div[data-type="chess-board"],
+  .group.relative.rounded-xl {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    border-color: #e2e8f0 !important;
+    box-shadow: none !important;
+    margin: 15px 0 !important;
+  }
+
+  /* Vector SVG crispness */
+  svg {
+    shape-rendering: geometricPrecision !important;
+    text-rendering: geometricPrecision !important;
+  }
+
+  /* Render move links as clean plain text in print/PDF */
+  span[data-move-link="true"],
+  .move-link {
+    color: inherit !important;
+    text-decoration: none !important;
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    font-weight: inherit !important;
+    cursor: default !important;
+  }
+
+  /* Hide move preview popovers, pickers, and mobile bars */
+  .move-link-preview,
+  .move-link-mobile-bar,
+  [data-move-link-preview] {
+    display: none !important;
+  }
+
+  /* Long comments wrapping and readability */
+  textarea,
+  p {
+    page-break-inside: auto;
+    orphans: 3;
+    widows: 3;
+  }
+}
