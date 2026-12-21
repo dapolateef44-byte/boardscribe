@@ -62,4 +62,12 @@ export interface BoardNodeAttributes {
     fen: string;
   }[];
   currentMoveIndex?: number;
+  // Imported game metadata & source link
+  pgn?: string;
+  white?: string;
+  black?: string;
+  event?: string;
+  date?: string;
+  result?: string;
+  sourceUrl?: string | null;
 }

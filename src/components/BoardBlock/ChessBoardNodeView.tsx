@@ -17,15 +17,19 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  Highlighter,
+  ExternalLink,
 } from 'lucide-react';
 import { START_FEN, type PieceColor, type PieceSymbol } from '../../lib/chess/fen';
+import { ANNOTATION_COLORS, DEFAULT_ANNOTATION_COLOR } from '../../lib/chess/annotations';
+import { sanitizeGameSourceUrl } from '../../lib/chess/pgn';
 import type { BoardOrientation, BoardSize, BoardMode, CommentLayout, BoardArrow, BoardHighlight } from '../../types/chess';
 import { BoardRender } from './BoardRender';
 import { BoardPalette } from './BoardPalette';
 import { MoveTreeViewer, type MoveHistoryItem } from './MoveTreeViewer';
 import { PuzzleOverlay } from './PuzzleOverlay';
 import { EngineBar } from './EngineBar';
-import { ImportModal } from './ImportModal';
+import { ImportModal, type ImportedPositionPayload } from './ImportModal';
 import { useTouchStore } from '../../store/useTouchStore';
 import { useThemeStore } from '../../store/useThemeStore';
 
@@ -52,6 +56,7 @@ export const ChessBoardNodeView: React.FC<NodeViewProps> = (props) => {
   const movesHistory = (attrs.movesHistory || [{ san: 'Start', from: '', to: '', fen }]) as MoveHistoryItem[];
   const currentMoveIndex = attrs.currentMoveIndex ?? 0;
   const isCollapsed = attrs.collapsed === true;
+  const safeSourceUrl = sanitizeGameSourceUrl(attrs.sourceUrl);
 
   const isTouch = useTouchStore((s) => s.isTouch);
   const keyboardOpen = useTouchStore((s) => s.keyboardOpen);
@@ -63,6 +68,8 @@ export const ChessBoardNodeView: React.FC<NodeViewProps> = (props) => {
   const [isPuzzleCompleted, setIsPuzzleCompleted] = useState(false);
   const [puzzleStep, setPuzzleStep] = useState(0);
   const [selectedPalettePiece, setSelectedPalettePiece] = useState<{ color: PieceColor; type: PieceSymbol } | null>(null);
+  const [annotationColor, setAnnotationColor] = useState<string>(DEFAULT_ANNOTATION_COLOR);
+  const [annotateMode, setAnnotateMode] = useState(false);
 
   // Lazy render state for performance in 50+ board documents
   const [isVisible, setIsVisible] = useState(true);
@@ -420,11 +427,71 @@ export const ChessBoardNodeView: React.FC<NodeViewProps> = (props) => {
                 highlights={highlights}
                 size={size}
                 selectedPalettePiece={mode === 'edit' ? selectedPalettePiece : null}
+                annotationColor={annotationColor}
+                annotateMode={annotateMode}
                 onFenChange={(newFen) => updateAttributes({ fen: newFen })}
                 onMovePiece={handlePlayMove}
                 onArrowsChange={(newArrows) => updateAttributes({ arrows: newArrows })}
                 onHighlightsChange={(newHl) => updateAttributes({ highlights: newHl })}
               />
+
+              {/* Annotation Tool & Color Picker (Highlights & Arrows) */}
+              <div className="mt-2 w-full flex flex-wrap items-center justify-center gap-1.5 print:hidden">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setAnnotateMode((prev) => !prev)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md border text-[0.7rem] font-medium transition-colors ${
+                    annotateMode
+                      ? 'bg-brand-600 text-white border-brand-600 shadow-xs'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                  aria-pressed={annotateMode}
+                  title="Highlight/Arrow tool: tap a square to highlight, drag between squares to draw an arrow"
+                >
+                  <Highlighter className="w-3 h-3" />
+                  <span>Highlight / Arrow</span>
+                </button>
+
+                <div
+                  className="flex items-center gap-1 bg-white dark:bg-slate-800 px-1.5 py-1 rounded-md border border-slate-200 dark:border-slate-700"
+                  role="group"
+                  aria-label="Highlight and arrow color"
+                >
+                  {ANNOTATION_COLORS.map((c) => {
+                    const isActive = annotationColor === c.value;
+                    return (
+                      <button
+                        key={c.value}
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setAnnotationColor(c.value)}
+                        aria-label={`${c.name} highlight and arrow color`}
+                        aria-pressed={isActive}
+                        title={c.name}
+                        style={{ backgroundColor: c.value }}
+                        className={`w-4 h-4 rounded-full transition-transform ${
+                          isActive
+                            ? 'ring-2 ring-offset-1 ring-slate-800 dark:ring-white scale-110'
+                            : 'hover:scale-110 opacity-85 hover:opacity-100'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {(arrows.length > 0 || highlights.length > 0) && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => updateAttributes({ arrows: [], highlights: [] })}
+                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-[0.7rem] font-medium transition-colors"
+                    title="Clear all highlights and arrows"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
 
               {/* Editable Caption */}
               <input
@@ -433,8 +500,21 @@ export const ChessBoardNodeView: React.FC<NodeViewProps> = (props) => {
                 value={caption}
                 onChange={(e) => updateAttributes({ caption: e.target.value })}
                 placeholder="Click to add board caption (e.g. Diagram 1.1)..."
-                className="mt-2.5 text-center text-xs italic text-slate-600 dark:text-slate-400 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-brand-500 outline-none w-full max-w-sm px-1 py-0.5"
+                className="mt-2 text-center text-xs italic text-slate-600 dark:text-slate-400 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-brand-500 outline-none w-full max-w-sm px-1 py-0.5"
               />
+
+              {/* Source Game Link (Lichess / Chess.com https only) */}
+              {safeSourceUrl && (
+                <a
+                  href={safeSourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-flex items-center gap-1 text-[0.7rem] text-brand-600 dark:text-brand-400 hover:underline font-medium"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>View original game</span>
+                </a>
+              )}
 
               {/* Engine Bar */}
               <div className="w-full mt-2">
@@ -511,14 +591,43 @@ export const ChessBoardNodeView: React.FC<NodeViewProps> = (props) => {
       <ImportModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        onApplyPosition={(importedFen, importedCaption) => {
-          updateAttributes({
-            fen: importedFen,
-            initialFen: importedFen,
-            caption: importedCaption || caption,
-            movesHistory: [{ san: 'Start', from: '', to: '', fen: importedFen }],
-            currentMoveIndex: 0,
-          });
+        onApplyPosition={(payload: ImportedPositionPayload) => {
+          if (payload.movesHistory && payload.movesHistory.length > 0) {
+            const clampedIndex = Math.max(
+              0,
+              Math.min(payload.currentMoveIndex ?? 0, payload.movesHistory.length - 1)
+            );
+            updateAttributes({
+              fen: payload.fen,
+              initialFen: payload.initialFen || payload.movesHistory[0].fen || payload.fen,
+              caption: payload.caption || caption,
+              movesHistory: payload.movesHistory,
+              currentMoveIndex: clampedIndex,
+              pgn: payload.pgn || '',
+              white: payload.white || '',
+              black: payload.black || '',
+              event: payload.event || '',
+              date: payload.date || '',
+              result: payload.result || '',
+              sourceUrl: sanitizeGameSourceUrl(payload.sourceUrl),
+            });
+          } else {
+            // FEN or preset import: do not invent moves
+            updateAttributes({
+              fen: payload.fen,
+              initialFen: payload.fen,
+              caption: payload.caption || caption,
+              movesHistory: [{ san: 'Start', from: '', to: '', fen: payload.fen }],
+              currentMoveIndex: 0,
+              pgn: '',
+              white: '',
+              black: '',
+              event: '',
+              date: '',
+              result: '',
+              sourceUrl: null,
+            });
+          }
         }}
       />
     </NodeViewWrapper>

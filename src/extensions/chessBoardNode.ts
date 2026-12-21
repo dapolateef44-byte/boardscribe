@@ -72,6 +72,27 @@ export const ChessBoardNode = Node.create({
       collapsed: {
         default: false,
       },
+      pgn: {
+        default: '',
+      },
+      white: {
+        default: '',
+      },
+      black: {
+        default: '',
+      },
+      event: {
+        default: '',
+      },
+      date: {
+        default: '',
+      },
+      result: {
+        default: '',
+      },
+      sourceUrl: {
+        default: null,
+      },
     };
   },
 

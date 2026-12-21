@@ -5,15 +5,32 @@ import {
   parseAllPgnGames,
   fetchLichessPgn,
   fetchChessComPgn,
+  sanitizeGameSourceUrl,
   type ParsedPgnGame,
 } from '../../lib/chess/pgn';
 import { BoardRender } from './BoardRender';
 import { useTouchStore } from '../../store/useTouchStore';
+import type { MoveHistoryItem } from './MoveTreeViewer';
+
+export interface ImportedPositionPayload {
+  fen: string;
+  caption?: string;
+  initialFen?: string;
+  movesHistory?: MoveHistoryItem[];
+  currentMoveIndex?: number;
+  pgn?: string;
+  white?: string;
+  black?: string;
+  event?: string;
+  date?: string;
+  result?: string;
+  sourceUrl?: string | null;
+}
 
 interface ImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApplyPosition: (fen: string, caption?: string) => void;
+  onApplyPosition: (payload: ImportedPositionPayload) => void;
 }
 
 type TabType = 'fen' | 'pgn' | 'online' | 'presets';
@@ -71,6 +88,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [onlineUrl, setOnlineUrl] = useState('');
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
 
   // Instant FEN validation (<200ms debouncing)
   useEffect(() => {
@@ -94,8 +112,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   }, [fenText]);
 
   // When PGN text changes, parse games
-  const handlePgnChange = (text: string) => {
+  const handlePgnChange = (text: string, fetchedUrl?: string | null) => {
     setPgnText(text);
+    if (fetchedUrl !== undefined) {
+      setSourceUrl(sanitizeGameSourceUrl(fetchedUrl));
+    } else {
+      setSourceUrl(null);
+    }
     if (!text.trim()) {
       setParsedGames([]);
       return;
@@ -105,6 +128,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       setParsedGames(games);
       setSelectedGameIndex(0);
       setMoveSliderIndex(games[0]?.moves?.length ? games[0].moves.length - 1 : 0);
+      if (fetchedUrl === undefined && games[0]?.site) {
+        setSourceUrl(sanitizeGameSourceUrl(games[0].site));
+      }
     } catch {
       //
     }
@@ -137,7 +163,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         throw new Error('Please enter a valid Lichess or Chess.com game link or ID.');
       }
 
-      handlePgnChange(pgn);
+      handlePgnChange(pgn, onlineUrl.trim());
       setActiveTab('pgn');
     } catch (err: unknown) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to fetch online game.');
@@ -241,7 +267,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   type="button"
                   disabled={!!fenError || !fenText.trim()}
                   onClick={() => {
-                    onApplyPosition(fenPreview);
+                    onApplyPosition({ fen: fenPreview });
                     onClose();
                   }}
                   className="px-4 py-2 text-sm bg-brand-600 text-white font-medium rounded-lg hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed"
@@ -350,15 +376,35 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   type="button"
                   disabled={!currentSliderMove}
                   onClick={() => {
-                    if (currentSliderMove) {
-                      const caption = `${currentGame?.white} vs. ${currentGame?.black} (${
+                    if (currentSliderMove && currentGame) {
+                      const caption = `${currentGame.white} vs. ${currentGame.black} (${
                         currentSliderMove.san !== 'Start'
                           ? `after ${Math.floor(moveSliderIndex / 2) + 1}${
                               moveSliderIndex % 2 === 1 ? '.' : '...'
                             } ${currentSliderMove.san}`
                           : 'Opening Position'
                       })`;
-                      onApplyPosition(currentSliderMove.fen, caption);
+                      const movesHistory: MoveHistoryItem[] = currentGame.moves.map((m) => ({
+                        san: m.san,
+                        from: m.from,
+                        to: m.to,
+                        fen: m.fen,
+                      }));
+                      const safeUrl = sanitizeGameSourceUrl(sourceUrl || currentGame.site);
+                      onApplyPosition({
+                        fen: currentSliderMove.fen,
+                        caption,
+                        initialFen: currentGame.fen,
+                        movesHistory,
+                        currentMoveIndex: moveSliderIndex,
+                        pgn: currentGame.rawPgn,
+                        white: currentGame.white,
+                        black: currentGame.black,
+                        event: currentGame.event,
+                        date: currentGame.date,
+                        result: currentGame.result,
+                        sourceUrl: safeUrl,
+                      });
                       onClose();
                     }
                   }}
@@ -418,7 +464,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <div
                   key={preset.title}
                   onClick={() => {
-                    onApplyPosition(preset.fen, preset.caption);
+                    onApplyPosition({ fen: preset.fen, caption: preset.caption });
                     onClose();
                   }}
                   className="p-3 bg-slate-50 dark:bg-slate-800/50 hover:bg-brand-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-brand-400 rounded-lg cursor-pointer transition-colors flex flex-col justify-between"

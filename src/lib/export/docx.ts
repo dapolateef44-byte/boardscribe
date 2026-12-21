@@ -3,6 +3,7 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  ExternalHyperlink,
   HeadingLevel,
   AlignmentType,
   BorderStyle,
@@ -13,6 +14,7 @@ import {
 } from 'docx';
 import type { JSONContent } from '@tiptap/react';
 import type { BoardScribeDoc } from '../../types/document';
+import { sanitizeGameSourceUrl } from '../chess/pgn';
 
 /**
  * Converts a TipTap document JSON into a structured .docx file and downloads it.
@@ -141,6 +143,19 @@ function processNode(node: JSONContent, children: (Paragraph | Table)[]) {
       const caption = node.attrs?.caption || 'Chess Diagram';
       const fen = node.attrs?.fen || '';
       const comment = node.attrs?.comment || '';
+      const white = node.attrs?.white || '';
+      const black = node.attrs?.black || '';
+      const event = node.attrs?.event || '';
+      const date = node.attrs?.date || '';
+      const result = node.attrs?.result || '';
+      const safeSourceUrl = sanitizeGameSourceUrl(node.attrs?.sourceUrl);
+
+      const gameMetaParts = [
+        white && black ? `${white} vs. ${black}` : '',
+        event,
+        date && date !== 'Unknown Date' ? date : '',
+        result && result !== '*' ? result : '',
+      ].filter(Boolean);
 
       // Create a neat callout table in Word for the chess board diagram
       const boardTable = new Table({
@@ -172,6 +187,39 @@ function processNode(node: JSONContent, children: (Paragraph | Table)[]) {
                     ],
                     spacing: { after: 100 },
                   }),
+                  ...(gameMetaParts.length > 0
+                    ? [
+                        new Paragraph({
+                          children: [
+                            new TextRun({
+                              text: gameMetaParts.join(' • '),
+                              size: 18,
+                              color: '444444',
+                            }),
+                          ],
+                          spacing: { after: 80 },
+                        }),
+                      ]
+                    : []),
+                  ...(safeSourceUrl
+                    ? [
+                        new Paragraph({
+                          children: [
+                            new ExternalHyperlink({
+                              children: [
+                                new TextRun({
+                                  text: 'View original game',
+                                  style: 'Hyperlink',
+                                  size: 18,
+                                }),
+                              ],
+                              link: safeSourceUrl,
+                            }),
+                          ],
+                          spacing: { after: 80 },
+                        }),
+                      ]
+                    : []),
                   ...(comment
                     ? [
                         new Paragraph({

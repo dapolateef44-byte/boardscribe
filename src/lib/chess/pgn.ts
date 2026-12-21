@@ -21,9 +21,34 @@ export interface ParsedPgnGame {
   event: string;
   date: string;
   result: string;
+  site?: string;
   fen: string; // initial FEN if SetUp=1
   rawPgn: string;
   moves: ParsedPgnMove[];
+}
+
+/**
+ * Validates and sanitizes an external game source URL.
+ * Only allows https:// links to lichess.org or chess.com (including subdomains).
+ */
+export function sanitizeGameSourceUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedHost =
+      host === 'lichess.org' ||
+      host.endsWith('.lichess.org') ||
+      host === 'chess.com' ||
+      host.endsWith('.chess.com');
+    if (!isAllowedHost) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -84,6 +109,7 @@ export function parseSinglePgnGame(pgnText: string, index: number = 0): ParsedPg
   const event = headers['Event'] || 'Game';
   const date = headers['Date'] || 'Unknown Date';
   const result = headers['Result'] || '*';
+  const site = headers['Site'] || undefined;
   const initialFen = headers['FEN'] || undefined;
 
   const title = `${white} vs. ${black} (${result}) - ${event}`;
@@ -166,6 +192,7 @@ export function parseSinglePgnGame(pgnText: string, index: number = 0): ParsedPg
     event,
     date,
     result,
+    site,
     fen: initialFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
     rawPgn: pgnText,
     moves,

@@ -3,6 +3,13 @@ import type { BoardOrientation, BoardArrow, BoardHighlight, BoardMode } from '..
 import { fenToMatrix, matrixToFen, type PieceColor, type PieceSymbol, type ChessPiece } from '../../lib/chess/fen';
 import { PIECE_SVGS, getPieceLabel } from '../../lib/chess/pieces';
 import { BOARD_THEMES, useThemeStore, type BoardTheme } from '../../store/useThemeStore';
+import {
+  ANNOTATION_COLORS,
+  DEFAULT_ANNOTATION_COLOR,
+  normalizeHexColor,
+  toggleOrRecolorArrow,
+  toggleOrRecolorHighlight,
+} from '../../lib/chess/annotations';
 
 interface BoardRenderProps {
   fen: string;
@@ -14,6 +21,8 @@ interface BoardRenderProps {
   boardTheme?: string;
   size?: 'sm' | 'md' | 'lg';
   selectedPalettePiece?: { color: PieceColor; type: PieceSymbol } | null;
+  annotationColor?: string;
+  annotateMode?: boolean;
   onFenChange?: (newFen: string) => void;
   onMovePiece?: (from: string, to: string) => void;
   onArrowsChange?: (arrows: BoardArrow[]) => void;
@@ -34,6 +43,8 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
   boardTheme: customTheme,
   size = 'md',
   selectedPalettePiece = null,
+  annotationColor = DEFAULT_ANNOTATION_COLOR,
+  annotateMode = false,
   onFenChange,
   onMovePiece,
   onArrowsChange,
@@ -48,11 +59,13 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [dragOverSquare, setDragOverSquare] = useState<string | null>(null);
 
-  // Arrow drawing state (right-click drag)
+  // Arrow drawing state (right-click drag or annotate mode drag)
   const [rightDragStart, setRightDragStart] = useState<string | null>(null);
   const [rightDragCurrent, setRightDragCurrent] = useState<{ x: number; y: number } | null>(null);
+  const [activeDragColor, setActiveDragColor] = useState<string>(DEFAULT_ANNOTATION_COLOR);
   const boardRef = useRef<HTMLDivElement>(null);
   const touchStartSquareRef = useRef<string | null>(null);
+  const skipNextClickRef = useRef(false);
 
   const isFlipped = orientation === 'black';
 
@@ -238,9 +251,31 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
     window.__boardscribeDraggedSquare = null;
   };
 
-  // Square Click (for click-to-move accessibility, selection, or click-to-place from palette)
+  const resolveAnnotationColor = (e?: { shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) => {
+    if (e?.shiftKey) return '#ef4444'; // Red
+    if (e?.altKey) return '#3b82f6'; // Blue
+    if (e?.ctrlKey || e?.metaKey) return '#eab308'; // Yellow
+    return normalizeHexColor(annotationColor || DEFAULT_ANNOTATION_COLOR);
+  };
+
+  const applyAnnotation = (startSq: string, endSq: string | null, color: string) => {
+    if (endSq && endSq !== startSq) {
+      const updatedArrows = toggleOrRecolorArrow(arrows, startSq, endSq, color);
+      if (onArrowsChange) onArrowsChange(updatedArrows);
+    } else {
+      const updatedHl = toggleOrRecolorHighlight(highlights, startSq, color);
+      if (onHighlightsChange) onHighlightsChange(updatedHl);
+    }
+  };
+
+  // Square Click (for click-to-move accessibility, selection, click-to-place, or annotate mode)
   const handleSquareClick = (square: string) => {
     if (!interactive) return;
+
+    if (annotateMode) {
+      applyAnnotation(square, null, normalizeHexColor(annotationColor || DEFAULT_ANNOTATION_COLOR));
+      return;
+    }
 
     if (mode === 'edit' && selectedPalettePiece) {
       const toFile = square[0];
@@ -280,11 +315,19 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
     getSquareFromCoords,
     handlePieceMove,
     handleSquareClick,
+    applyAnnotation,
+    annotateMode,
+    annotationColor,
+    interactive,
   });
   handlersRef.current = {
     getSquareFromCoords,
     handlePieceMove,
     handleSquareClick,
+    applyAnnotation,
+    annotateMode,
+    annotationColor,
+    interactive,
   };
 
   // Attach non-passive touchstart, touchmove, touchend & focusin listeners
@@ -315,12 +358,29 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
         const touch = e.touches[0];
         const square = handlersRef.current.getSquareFromCoords(touch.clientX, touch.clientY);
         touchStartSquareRef.current = square;
+        if (handlersRef.current.annotateMode && handlersRef.current.interactive && square) {
+          setRightDragStart(square);
+          setActiveDragColor(normalizeHexColor(handlersRef.current.annotationColor || DEFAULT_ANNOTATION_COLOR));
+          const rect = boardEl.getBoundingClientRect();
+          setRightDragCurrent({
+            x: ((touch.clientX - rect.left) / rect.width) * 800,
+            y: ((touch.clientY - rect.top) / rect.height) * 800,
+          });
+        }
       }
     };
 
     // Non-passive touchmove listener: prevent page scrolling when dragging on board
     const handleTouchMove = (e: TouchEvent) => {
       e.preventDefault();
+      if (handlersRef.current.annotateMode && touchStartSquareRef.current && e.touches.length > 0) {
+        const touch = e.touches[0];
+        const rect = boardEl.getBoundingClientRect();
+        setRightDragCurrent({
+          x: ((touch.clientX - rect.left) / rect.width) * 800,
+          y: ((touch.clientY - rect.top) / rect.height) * 800,
+        });
+      }
     };
 
     // Non-passive touchend listener: preventDefault() and blur active element
@@ -334,11 +394,21 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
         const endSquare = handlersRef.current.getSquareFromCoords(touch.clientX, touch.clientY);
         const startSquare = touchStartSquareRef.current;
 
-        if (startSquare && endSquare) {
-          if (startSquare === endSquare) {
-            handlersRef.current.handleSquareClick(startSquare);
-          } else {
-            handlersRef.current.handlePieceMove(startSquare, endSquare);
+        if (startSquare) {
+          if (handlersRef.current.annotateMode && handlersRef.current.interactive) {
+            handlersRef.current.applyAnnotation(
+              startSquare,
+              endSquare,
+              normalizeHexColor(handlersRef.current.annotationColor || DEFAULT_ANNOTATION_COLOR)
+            );
+            setRightDragStart(null);
+            setRightDragCurrent(null);
+          } else if (endSquare) {
+            if (startSquare === endSquare) {
+              handlersRef.current.handleSquareClick(startSquare);
+            } else {
+              handlersRef.current.handlePieceMove(startSquare, endSquare);
+            }
           }
         }
         touchStartSquareRef.current = null;
@@ -368,11 +438,12 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
         document.activeElement.blur();
       }
     }
-    if (e.button === 2) {
+    if (e.button === 2 || (e.button === 0 && annotateMode && interactive)) {
       e.preventDefault();
       const square = getSquareFromCoords(e.clientX, e.clientY);
       if (square) {
         setRightDragStart(square);
+        setActiveDragColor(resolveAnnotationColor(e));
         if (boardRef.current) {
           const rect = boardRef.current.getBoundingClientRect();
           const normX = ((e.clientX - rect.left) / rect.width) * 800;
@@ -393,38 +464,14 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
-    if (e.button === 2 && rightDragStart) {
+    if ((e.button === 2 || (e.button === 0 && annotateMode && interactive)) && rightDragStart) {
       e.preventDefault();
       const endSquare = getSquareFromCoords(e.clientX, e.clientY);
-      
-      // Determine arrow/highlight color based on modifiers
-      let color = '#22c55e'; // Green default
-      if (e.shiftKey) color = '#ef4444'; // Red
-      else if (e.altKey) color = '#3b82f6'; // Blue
-      else if (e.ctrlKey || e.metaKey) color = '#eab308'; // Yellow
+      const color = resolveAnnotationColor(e);
 
-      if (endSquare && endSquare !== rightDragStart) {
-        // Create or toggle arrow
-        const existingIndex = arrows.findIndex(
-          (a) => a.from === rightDragStart && a.to === endSquare
-        );
-        let updatedArrows: BoardArrow[];
-        if (existingIndex >= 0) {
-          updatedArrows = arrows.filter((_, idx) => idx !== existingIndex);
-        } else {
-          updatedArrows = [...arrows, { from: rightDragStart, to: endSquare, color }];
-        }
-        if (onArrowsChange) onArrowsChange(updatedArrows);
-      } else if (rightDragStart && (!endSquare || endSquare === rightDragStart)) {
-        // Toggle square highlight
-        const existingHl = highlights.findIndex((h) => h.square === rightDragStart);
-        let updatedHl: BoardHighlight[];
-        if (existingHl >= 0) {
-          updatedHl = highlights.filter((_, idx) => idx !== existingHl);
-        } else {
-          updatedHl = [...highlights, { square: rightDragStart, color: `${color}80` }];
-        }
-        if (onHighlightsChange) onHighlightsChange(updatedHl);
+      applyAnnotation(rightDragStart, endSquare, color);
+      if (e.button === 0 && annotateMode) {
+        skipNextClickRef.current = true;
       }
 
       setRightDragStart(null);
@@ -499,6 +546,10 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
                   if (document.activeElement && document.activeElement instanceof HTMLElement) {
                     document.activeElement.blur();
                   }
+                  if (skipNextClickRef.current) {
+                    skipNextClickRef.current = false;
+                    return;
+                  }
                   handleSquareClick(square);
                 }}
                 onDragEnter={(e) => handleDragEnter(e, square)}
@@ -506,9 +557,11 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
                 onDragLeave={(e) => handleDragLeave(e, square)}
                 onDrop={(e) => handleDrop(e, square)}
                 style={{
-                  backgroundColor: highlight ? highlight.color : squareBg,
+                  backgroundColor: squareBg,
                 }}
-                className={`relative flex items-center justify-center cursor-pointer transition-colors duration-150 ${
+                className={`relative flex items-center justify-center ${
+                  annotateMode ? 'cursor-crosshair' : 'cursor-pointer'
+                } transition-colors duration-150 ${
                   isSelected ? 'ring-4 ring-inset ring-amber-400' : ''
                 } ${isDragTarget ? 'ring-4 ring-inset ring-brand-500/80' : ''}`}
               >
@@ -547,10 +600,12 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
                 {/* Piece Render */}
                 {piece && (
                   <div
-                    draggable={interactive}
+                    draggable={interactive && !annotateMode}
                     onDragStart={(e) => handleDragStart(e, square)}
                     onDragEnd={handleDragEnd}
-                    className="w-[84%] h-[84%] flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-grab active:cursor-grabbing z-10 select-none"
+                    className={`w-[84%] h-[84%] flex items-center justify-center transition-transform hover:scale-105 active:scale-95 ${
+                      annotateMode ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'
+                    } z-10 select-none`}
                     contentEditable={false}
                     tabIndex={-1}
                   >
@@ -575,7 +630,12 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
         viewBox="0 0 800 800"
       >
         <defs>
-          {['#22c55e', '#ef4444', '#3b82f6', '#eab308'].map((c) => {
+          {Array.from(
+            new Set([
+              ...ANNOTATION_COLORS.map((c) => c.value),
+              ...arrows.map((a) => normalizeHexColor(a.color || DEFAULT_ANNOTATION_COLOR)),
+            ])
+          ).map((c) => {
             const cleanId = `arrowhead-${c.replace('#', '')}`;
             return (
               <marker
@@ -598,7 +658,8 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
         {arrows.map((arrow, idx) => {
           const fromCenter = getSquareCenter(arrow.from);
           const toCenter = getSquareCenter(arrow.to);
-          const markerId = `arrowhead-${(arrow.color || '#22c55e').replace('#', '')}`;
+          const strokeColor = normalizeHexColor(arrow.color || DEFAULT_ANNOTATION_COLOR);
+          const markerId = `arrowhead-${strokeColor.replace('#', '')}`;
 
           return (
             <line
@@ -607,7 +668,7 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
               y1={fromCenter.y}
               x2={toCenter.x}
               y2={toCenter.y}
-              stroke={arrow.color || '#22c55e'}
+              stroke={strokeColor}
               strokeWidth={16}
               strokeLinecap="round"
               opacity="0.8"
@@ -623,7 +684,7 @@ export const BoardRender: React.FC<BoardRenderProps> = ({
             y1={getSquareCenter(rightDragStart).y}
             x2={rightDragCurrent.x}
             y2={rightDragCurrent.y}
-            stroke="#22c55e"
+            stroke={activeDragColor}
             strokeWidth={16}
             strokeDasharray="16 12"
             opacity="0.75"
